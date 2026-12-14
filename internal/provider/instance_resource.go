@@ -560,6 +560,7 @@ func (r *instanceResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 	applyInstance(&plan, inst)
+	keepVersionFloorOnCreate(&plan, wanted.KividbVersion)
 	res.Diagnostics.Append(res.State.Set(ctx, &plan)...)
 }
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.2 (December 14, 2026)
+
+### Fixed
+
+- `kividb_instance`: creating a database with `kividb_version` older than the
+  current default no longer fails with "Provider produced inconsistent result
+  after apply". KiviDB Cloud now creates every new database on the current
+  default release and treats an older requested version as a minimum; the
+  configured value is kept in state at create, and the next refresh records
+  the release the database runs.
+- `kividb_instance`: a configuration whose `kividb_version` is older than the
+  release the database runs no longer plans a phantom in-place update with
+  `endpoint`, `status` and other computed attributes "known after apply". The
+  plan is now empty, as 0.7.1 intended. Asking for a newer release still
+  plans the upgrade.
+
 ## 0.7.1 (November 12, 2026)
 
 ### Changed

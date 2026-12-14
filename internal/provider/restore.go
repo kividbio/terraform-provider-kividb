@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 // A database made from a snapshot is made where the snapshot lives.
@@ -240,6 +241,71 @@ func (r *instanceResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 
 	res.Diagnostics.Append(res.Plan.SetAttribute(ctx, path.Root("cloud_account_id"), plan.CloudAccountID)...)
 	res.Diagnostics.Append(res.Plan.SetAttribute(ctx, path.Root("cloud_account_name"), plan.CloudAccountName)...)
+
+	if !creating && !res.Diagnostics.HasError() {
+		keepComputedWhenNothingChanges(req, res)
+	}
+}
+
+// keepComputedWhenNothingChanges removes a phantom in-place update. Terraform
+// marks every computed attribute unknown as soon as the configuration differs
+// from state, and it does that before the attribute plan modifiers run. A
+// configured `kividb_version` older than the release the database runs is such
+// a difference, so the plan showed endpoint, status and the rest as "known
+// after apply" on every run, even though versionFloorModifier had already
+// planned the version back to what runs and nothing would change. When every
+// known planned attribute equals state, the unknown ones that the
+// configuration does not set are planned from state instead.
+func keepComputedWhenNothingChanges(req resource.ModifyPlanRequest, res *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || res.Plan.Raw.IsNull() || req.Config.Raw.IsNull() {
+		return
+	}
+	var planAttrs, stateAttrs, configAttrs map[string]tftypes.Value
+	if res.Plan.Raw.As(&planAttrs) != nil || req.State.Raw.As(&stateAttrs) != nil || req.Config.Raw.As(&configAttrs) != nil {
+		return
+	}
+	if merged, ok := plannedFromStateIfUnchanged(planAttrs, stateAttrs, configAttrs); ok {
+		res.Plan.Raw = tftypes.NewValue(res.Plan.Raw.Type(), merged)
+	}
+}
+
+// plannedFromStateIfUnchanged is the decision behind
+// keepComputedWhenNothingChanges, on plain attribute maps so it can be tested.
+// It reports false, changing nothing, when any known attribute differs from
+// state, when a value is only partly known, or when an unknown attribute is
+// one the configuration sets (it depends on something not yet applied).
+func plannedFromStateIfUnchanged(planAttrs, stateAttrs, configAttrs map[string]tftypes.Value) (map[string]tftypes.Value, bool) {
+	var restore []string
+	for name, pv := range planAttrs {
+		sv, inState := stateAttrs[name]
+		if !inState {
+			return nil, false
+		}
+		if !pv.IsKnown() {
+			if cv, set := configAttrs[name]; set && !cv.IsNull() {
+				return nil, false
+			}
+			if !sv.IsFullyKnown() {
+				return nil, false
+			}
+			restore = append(restore, name)
+			continue
+		}
+		if !pv.IsFullyKnown() || !pv.Equal(sv) {
+			return nil, false
+		}
+	}
+	if len(restore) == 0 {
+		return nil, false
+	}
+	merged := make(map[string]tftypes.Value, len(planAttrs))
+	for name, pv := range planAttrs {
+		merged[name] = pv
+	}
+	for _, name := range restore {
+		merged[name] = stateAttrs[name]
+	}
+	return merged, true
 }
 
 // snapshotSource names the snapshot the plan creates from, if any. The
