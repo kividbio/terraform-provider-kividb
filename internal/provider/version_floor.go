@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 // versionFloorModifier makes `kividb_version` the oldest release the
@@ -81,4 +82,25 @@ func kividbVersionRank(v string) int64 {
 		seq = 999
 	}
 	return base - 1_000 + seq
+}
+
+// keepVersionFloorOnCreate stops a new database's version from failing the
+// apply. KiviDB Cloud creates every new database on the current default
+// release, so a configuration asking for an older one gets the default. On
+// Create there is no state yet for versionFloorModifier to keep, and Terraform
+// rejects an apply whose result differs from the plan ("inconsistent result
+// after apply"). When the database runs the configured release or a newer one,
+// the configured value is written to state; the next refresh records what the
+// database actually runs, and versionFloorModifier keeps the plan empty.
+func keepVersionFloorOnCreate(m *instanceModel, wanted types.String) {
+	if wanted.IsNull() || wanted.IsUnknown() || m.KividbVersion.IsNull() || m.KividbVersion.IsUnknown() {
+		return
+	}
+	wr, hr := kividbVersionRank(wanted.ValueString()), kividbVersionRank(m.KividbVersion.ValueString())
+	if wr < 0 || hr < 0 {
+		return
+	}
+	if hr >= wr {
+		m.KividbVersion = wanted
+	}
 }

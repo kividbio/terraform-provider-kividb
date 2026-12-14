@@ -59,3 +59,63 @@ func TestVersionFloorModifier(t *testing.T) {
 		}
 	}
 }
+
+func TestKeepVersionFloorOnCreate(t *testing.T) {
+	cases := []struct {
+		name, wanted, runs, want string
+		wantedNull               bool
+	}{
+		{name: "older configured, server on default", wanted: "1.2.0", runs: "1.2.2", want: "1.2.0"},
+		{name: "same release", wanted: "1.2.2", runs: "1.2.2", want: "1.2.2"},
+		{name: "rc configured, release runs", wanted: "1.3.0-rc6", runs: "1.3.0", want: "1.3.0-rc6"},
+		{name: "server older than configured is reported as is", wanted: "1.3.0", runs: "1.2.2", want: "1.2.2"},
+		{name: "not configured keeps the server value", wantedNull: true, runs: "1.2.2", want: "1.2.2"},
+		{name: "unparseable configured value is left alone", wanted: "latest", runs: "1.2.2", want: "1.2.2"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := instanceModel{KividbVersion: types.StringValue(c.runs)}
+			wanted := types.StringValue(c.wanted)
+			if c.wantedNull {
+				wanted = types.StringNull()
+			}
+			keepVersionFloorOnCreate(&m, wanted)
+			if got := m.KividbVersion.ValueString(); got != c.want {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestPlannedFromStateIfUnchanged(t *testing.T) {
+	str := func(v string) tftypes.Value { return tftypes.NewValue(tftypes.String, v) }
+	unknown := tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+	null := tftypes.NewValue(tftypes.String, nil)
+	state := map[string]tftypes.Value{"kividb_version": str("1.2.2"), "endpoint": str("redis://a:6379"), "status": str("running")}
+
+	// The version floor planned the running release back; endpoint and status
+	// were only made unknown by Terraform. They come back from state.
+	plan := map[string]tftypes.Value{"kividb_version": str("1.2.2"), "endpoint": unknown, "status": unknown}
+	config := map[string]tftypes.Value{"kividb_version": str("1.2.0"), "endpoint": null, "status": null}
+	got, ok := plannedFromStateIfUnchanged(plan, state, config)
+	if !ok || !got["endpoint"].Equal(state["endpoint"]) || !got["status"].Equal(state["status"]) {
+		t.Fatalf("expected endpoint and status from state, got ok=%v %v", ok, got)
+	}
+
+	// A real change keeps the unknowns.
+	plan2 := map[string]tftypes.Value{"kividb_version": str("1.3.0"), "endpoint": unknown, "status": unknown}
+	if _, ok := plannedFromStateIfUnchanged(plan2, state, config); ok {
+		t.Fatal("a version change must keep endpoint and status unknown")
+	}
+
+	// An unknown the configuration sets (it depends on another resource) is left alone.
+	config3 := map[string]tftypes.Value{"kividb_version": str("1.2.0"), "endpoint": unknown, "status": null}
+	if _, ok := plannedFromStateIfUnchanged(plan, state, config3); ok {
+		t.Fatal("an attribute set from an unknown in config must stay unknown")
+	}
+
+	// Nothing unknown: nothing to do.
+	if _, ok := plannedFromStateIfUnchanged(state, state, config); ok {
+		t.Fatal("an identical plan needs no change")
+	}
+}
