@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.3 (Unreleased)
+
+### Security
+
+- The provider refuses a plain `http://` API endpoint (in `endpoint` or `KIVIDB_API_ENDPOINT`) unless the host is this machine, since every request carries your API key. `http://localhost` and `http://127.0.0.1` still work for local development.
+- Built with Go 1.26, with gRPC, golang.org/x/net and golang.org/x/text updated: `govulncheck` reports no vulnerabilities.
+- Release workflow: actions pinned to commit SHAs, and a release only signs a commit that is already on `main`.
+
 ## 0.7.2 (December 14, 2026)
 
 ### Fixed

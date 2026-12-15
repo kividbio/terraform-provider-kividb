@@ -2,7 +2,10 @@ package provider
 
 import (
 	"context"
+	"net"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
@@ -69,6 +72,11 @@ func (p *kividbProvider) Configure(ctx context.Context, req provider.ConfigureRe
 	}
 	if endpoint == "" {
 		endpoint = defaultEndpoint
+	}
+
+	if msg := endpointProblem(endpoint); msg != "" {
+		res.Diagnostics.AddError("Unsafe KiviDB API endpoint", msg)
+		return
 	}
 
 	apiKey := os.Getenv("KIVIDB_API_KEY")
@@ -145,5 +153,31 @@ func (p *kividbProvider) DataSources(_ context.Context) []func() datasource.Data
 		NewDiskSnapshotsDataSource,
 		NewAuditLogSettingsDataSource,
 		NewCreditReservationsDataSource,
+	}
+}
+
+// endpointProblem says why an endpoint must not be sent the API key, or "" if
+// it may. Every request carries the organization's key as a bearer token, so a
+// plain-http endpoint would put it on the wire in clear text. That is refused
+// unless the host is this machine (a local API during development).
+func endpointProblem(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" {
+		return "`" + endpoint + "` is not a URL. Use https://api.kividb.io, or leave `endpoint` and KIVIDB_API_ENDPOINT unset."
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return ""
+	case "http":
+		host := u.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			return ""
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return ""
+		}
+		return "`" + endpoint + "` is plain http, which would send your API key unencrypted. Use https, or http only to localhost for local development."
+	default:
+		return "`" + endpoint + "` must start with https://."
 	}
 }
