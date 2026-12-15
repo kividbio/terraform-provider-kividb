@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.7.3 (Unreleased)
+## 0.7.3 (December 15, 2026)
+
+### Added
+
+- `shim` package: the one exported entry point, used by the KiviDB Pulumi provider (`kividbio/pulumi-kividb`). Not a stable API for anything else.
 
 ### Security
 
